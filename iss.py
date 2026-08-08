@@ -1,0 +1,82 @@
+import asyncio
+import os
+import sqlite3
+import aiohttp
+import time
+
+ISS_API = "https://api.wheretheiss.at/v1/satellites/25544"
+GEO_API = "https://api.bigdatacloud.net/data/reverse-geocode-client"
+DB_NAME = os.path.join(os.path.expanduser("~"), "iss_tracker.db")
+
+def init_db():
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS tracking_data (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            time_stamp TEXT,
+            lat REAL,
+            lon REAL,
+            location_desc TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+async def get_location_name(session, lat, lon):
+    params = {'latitude': lat, 'longitude': lon, 'localityLanguage': 'en'}
+    try:
+        async with session.get(GEO_API, params=params, timeout=3) as resp:
+            if resp.status == 200:
+                data = await resp.json()
+                if data.get('city'):
+                    return f"{data['city']}, {data['countryName']}"
+                return data.get('countryName', "Middle of nowhere")
+    except Exception:
+        return "Unknown location"
+    
+    return "Unknown location"
+
+async def run_tracker():
+    init_db()
+    print("Starting the tracker... Press Ctrl+C to stop.")
+    
+    async with aiohttp.ClientSession() as session:
+        while True:
+            try:
+                async with session.get(ISS_API, timeout=5) as r:
+                    if r.status == 200:
+                        data = await r.json()
+                    else:
+                        print("API error, waiting a bit...")
+                        await asyncio.sleep(5)
+                        continue
+            except Exception as e:
+                print(f"Network hiccup: {e}")
+                await asyncio.sleep(5)
+                continue
+
+            lat = data['latitude']
+            lon = data['longitude']
+            
+            now = time.strftime('%Y-%m-%d %H:%M:%S')
+            
+            place = await get_location_name(session, lat, lon)
+            
+            conn = sqlite3.connect(DB_NAME)
+            conn.execute(
+                "INSERT INTO tracking_data (time_stamp, lat, lon, location_desc) VALUES (?, ?, ?, ?)",
+                (now, lat, lon, place)
+            )
+            conn.commit()
+            conn.close()
+            
+            print(f"[{now}] ISS is at {lat}, {lon} -> {place}")
+            
+            await asyncio.sleep(5)
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(run_tracker())
+    except KeyboardInterrupt:
+        print("\nTracker stopped. See ya!")
