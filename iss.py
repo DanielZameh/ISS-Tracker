@@ -24,23 +24,35 @@ def init_db():
     conn.close()
 
 async def get_location_name(session, lat, lon):
-    params = {'latitude': lat, 'longitude': lon, 'localityLanguage': 'en'}
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "localityLanguage": "en"
+    }
     try:
         async with session.get(GEO_API, params=params, timeout=3) as resp:
             if resp.status == 200:
                 data = await resp.json()
-                if data.get('city'):
-                    return f"{data['city']}, {data['countryName']}"
-                return data.get('countryName', "Middle of nowhere")
+                
+                city = data.get("city")
+                country = data.get("countryName")
+                locality = data.get("locality")
+
+                if city and country:
+                    return f"{city}, {country}"
+                elif locality:
+                    return locality
+                elif country:
+                    return country
+                    
+                return "Over the Ocean / Open Sea"
     except Exception:
-        return "Unknown location"
-    
+        return "Unknown location (API Timeout)"
     return "Unknown location"
 
 async def run_tracker():
     init_db()
     print("Starting the tracker... Press Ctrl+C to stop.")
-    
     async with aiohttp.ClientSession() as session:
         while True:
             try:
@@ -56,10 +68,9 @@ async def run_tracker():
                 await asyncio.sleep(5)
                 continue
 
-            lat = data['latitude']
-            lon = data['longitude']
-            
-            now = time.strftime('%Y-%m-%d %H:%M:%S')
+            lat = data["latitude"]
+            lon = data["longitude"]
+            now = time.strftime("%Y-%m-%d %H:%M:%S")
             
             place = await get_location_name(session, lat, lon)
             
@@ -71,8 +82,7 @@ async def run_tracker():
             conn.commit()
             conn.close()
             
-            print(f"[{now}] ISS is at {lat}, {lon} -> {place}")
-            
+            print(f"[{now}] ISS is at {lat:.4f}, {lon:.4f} -> {place}")
             await asyncio.sleep(5)
 
 if __name__ == "__main__":
